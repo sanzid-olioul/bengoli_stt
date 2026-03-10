@@ -1,0 +1,87 @@
+{% extends "./base.html" %}
+
+{% block title %}Live Speech To Text{% endblock %}
+
+{% block content %}
+<div class="center">
+    <h1 style="margin-bottom:25px;font-weight:600;">
+        <i class="fa-solid fa-microphone-lines"></i> Live Speech Recognition
+    </h1>
+    <button id="micButton" class="mic-button">
+        <i class="fa-solid fa-microphone"></i>
+    </button>
+    <div id="status" class="status">Click microphone to start listening</div>
+    <div id="wave" class="wave" style="display:none;">
+        <span></span><span></span><span></span><span></span><span></span>
+    </div>
+</div>
+<div id="transcript" class="transcript-box"></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let socket = null
+let mediaRecorder = null
+let listening = false
+let audioStream = null
+
+const micButton = document.getElementById("micButton")
+const status = document.getElementById("status")
+const transcriptBox = document.getElementById("transcript")
+const wave = document.getElementById("wave")
+
+micButton.onclick = async function () {
+    if (!listening) {
+        await startListening()
+    } else {
+        stopListening()
+    }
+}
+
+async function startListening() {
+    try {
+        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+        socket = new WebSocket(`${protocol}//${window.location.host}/ws/stt/stream/`)
+
+        socket.onopen = () => {
+            micButton.classList.add("listening")
+            status.innerHTML = '<i class="fa-solid fa-ear-listen"></i> Listening...'
+            wave.style.display = "block"
+        }
+
+        socket.onmessage = (event) => {
+            const data = JSON.parse(event.data)
+            if (data.text) {
+                transcriptBox.textContent = data.text
+                transcriptBox.scrollTop = transcriptBox.scrollHeight
+            }
+        }
+
+        mediaRecorder = new MediaRecorder(audioStream, { mimeType: "audio/webm;codecs=opus" })
+        mediaRecorder.ondataavailable = (event) => {
+            if (event.data.size > 0 && socket.readyState === WebSocket.OPEN) {
+                socket.send(event.data)
+            }
+        }
+        mediaRecorder.start(5000) // 5-second chunks, low CPU
+
+        listening = true
+    } catch (err) {
+        console.error("Microphone access error:", err)
+        status.innerHTML = '<span style="color:red;">Microphone access denied!</span>'
+    }
+}
+
+function stopListening() {
+    if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop()
+    if (audioStream) audioStream.getTracks().forEach(track => track.stop())
+    if (socket && socket.readyState === WebSocket.OPEN) socket.close()
+
+    micButton.classList.remove("listening")
+    status.innerHTML = '<i class="fa-solid fa-microphone"></i> Click microphone to start listening'
+    wave.style.display = "none"
+    listening = false
+}
+</script>
+{% endblock %}
